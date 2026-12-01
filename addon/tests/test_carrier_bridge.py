@@ -171,6 +171,42 @@ def test_status_post_mirrors_to_carrier_when_no_local_changes():
     assert "POST /systems/2013W000855/status" in relay_calls
 
 
+def test_time_probe_relays_to_carrier_and_falls_back_locally():
+    """`/time/` is relayed to Carrier (body served verbatim); when Carrier
+    is down the add-on still answers 200 with a local <time> body so the
+    thermostat doesn't treat the cloud as disconnected."""
+    carrier_time = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b'<time version="1.9"><utc>2030-01-01T00:00:00Z</utc></time>'
+    )
+    calls: list[str] = []
+
+    def ok(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(
+            200, content=carrier_time,
+            headers={"content-type": "application/xml"},
+        )
+
+    client = TestClient(create_app(
+        store=StateStore(), carrier_bridge=_bridge_with_handler(ok),
+    ))
+    r = client.get("/time/", follow_redirects=False)
+    assert r.status_code == 200
+    assert r.content == carrier_time
+    assert calls == ["/time/"]
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("carrier unreachable")
+
+    client = TestClient(create_app(
+        store=StateStore(), carrier_bridge=_bridge_with_handler(down),
+    ))
+    r = client.get("/time/", follow_redirects=False)
+    assert r.status_code == 200
+    assert b"<time version=\"1.9\"><utc>" in r.content
+
+
 def test_status_post_skips_relay_when_local_changes_pending():
     """If we have a pending mutation (configHasChanges=true outgoing),
     we must NOT relay — the thermostat is about to pull our local

@@ -304,6 +304,25 @@ def test_release_notes_stub_returns_empty_200():
     assert r2.status_code == 200
 
 
+def test_time_endpoint_serves_local_utc_when_bridge_off():
+    """Thermostat GETs `/time/` before its boot handshake; the add-on used
+    to 404 it, which made the unit show Carrier as disconnected and re-run
+    its full boot sequence every ~4.5 min. Must be a 200 in Carrier's
+    `<time><utc>` shape, for both the slashed and bare spellings, with no
+    redirect."""
+    import re
+
+    client = TestClient(create_app())
+    for path in ("/time/", "/time"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 200, path
+        assert r.headers["content-type"].startswith("application/xml")
+        assert re.search(
+            rb'<time version="1\.9"><utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z</utc></time>',
+            r.content,
+        ), r.content
+
+
 def test_parse_system_config_boot_dump():
     cfg = parse_system_config(_read("boot_01_system_config.xml"))
     assert cfg.mode == "cool"

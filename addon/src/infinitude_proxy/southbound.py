@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
@@ -556,6 +557,28 @@ def create_southbound_router(
             "GET", f"/systems/{serial}/utility_events", request,
             local_body=b'<?xml version="1.0" encoding="UTF-8"?>\n<utility_events/>',
             local_media_type="application/xml",
+        )
+
+    # Time-sync probe. The thermostat GETs `/time/` (trailing slash) from
+    # Carrier's cloud before its /Alive + boot handshake and treats a
+    # non-2xx as "cannot reach Carrier": observed live, a 404 here made
+    # the unit show Carrier as disconnected and re-run its full boot
+    # sequence (Alive, system config, profile, dealer, idu/odu_config)
+    # every ~4.5 min. We relay to Carrier when possible; otherwise we
+    # answer with the local UTC clock in Carrier's `<time>` shape so the
+    # thermostat still gets a valid reply while offline. Both spellings
+    # are registered because Starlette would otherwise 307 the bare path.
+    @router.get("/time")
+    @router.get("/time/")
+    async def get_time(request: Request) -> Response:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        local = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<time version="1.9"><utc>{now}</utc></time>'
+        ).encode()
+        return await _bridge_relay_or_local(
+            "GET", request.url.path, request,
+            local_body=local, local_media_type="application/xml",
         )
 
     @router.get("/manifest")
